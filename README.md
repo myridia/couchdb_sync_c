@@ -35,6 +35,7 @@ The library currently provides separated replication APIs in the style of PouchD
   - `couchdb_sync_pull()`
   - `couchdb_sync_push()`
   - `couchdb_sync_sync()` (bidirectional)
+- Event-driven/one-shot sync calls (not a continuous live replication stream): run sync when your app decides (startup, user action, local change, reconnect, timer, etc.)
 - Resumable replication via stored checkpoints (`_local/<replication-id>`) in local SQLite
 - Direction-specific replication ids/checkpoints for pull and push
 - SQLite schema and store naming aligned with PouchDB websql-core concepts (`metadata-store`, `document-store`, `by-sequence`, `local-store`, `attach-store`, `attach-seq-store`)
@@ -204,6 +205,8 @@ Notes:
 ## How Replication Works (Current MVP)
 
 The implementation follows PouchDB/CouchDB replication concepts but is intentionally simplified.
+
+This library is intentionally **not** a PouchDB-style live replication loop. Sync is explicit and event-driven: the application calls `pull`/`push`/`sync` when needed, which keeps behavior stable and avoids constant background traffic. This is the same sync model used by Willdo's simpler CouchDB sync (one-shot push then pull on selected triggers).
 
 ### Pull (remote → local)
 
