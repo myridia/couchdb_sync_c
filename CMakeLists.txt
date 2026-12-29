@@ -6,6 +6,7 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 
 add_library(couchdb_sync_c
     src/couchdb_sync.c
+    src/doc.c
     src/http_curl.c
     src/store_sqlite.c
     src/sync_pull.c
@@ -26,13 +27,12 @@ find_package(SQLite3 REQUIRED)
 
 target_link_libraries(couchdb_sync_c PUBLIC CURL::libcurl SQLite::SQLite3)
 
-add_executable(couchdb_sync_example examples/pull_once.c)
-target_link_libraries(couchdb_sync_example PRIVATE couchdb_sync_c)
+if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
+    add_subdirectory(examples/pull_once)
+    add_subdirectory(examples/simple_sync)
 
-add_executable(simple_sync examples/simple_sync.c)
-target_link_libraries(simple_sync PRIVATE couchdb_sync_c)
-
-include(CTest)
-if(BUILD_TESTING)
-    add_subdirectory(tests)
+    include(CTest)
+    if(BUILD_TESTING)
+        add_subdirectory(tests/test_api)
+    endif()
 endif()

@@ -17,6 +17,7 @@ The library currently provides separated replication APIs in the style of PouchD
 - [API Overview](#api-overview)
 - [Build and Test](#build-and-test)
 - [Quick Start](#quick-start)
+- [Configuration](#configuration)
 - [Usage Examples](#usage-examples)
 - [How Replication Works (Current MVP)](#how-replication-works-current-mvp)
 - [Local SQLite Storage](#local-sqlite-storage)
@@ -29,16 +30,18 @@ The library currently provides separated replication APIs in the style of PouchD
 ## Features
 
 - C11 library with an opaque handle API (`couchdb_sync_*`)
+- Local document API: create, read, update, delete and list documents without a server
 - CouchDB over HTTP via `libcurl` (optional HTTP basic auth)
 - Local persistence in SQLite3
 - Separated APIs:
   - `couchdb_sync_pull()`
   - `couchdb_sync_push()`
   - `couchdb_sync_sync()` (bidirectional)
+- Pending-change tracking for local edits (`couchdb_sync_pending_count()`)
 - Event-driven/one-shot sync calls (not a continuous live replication stream): run sync when your app decides (startup, user action, local change, reconnect, timer, etc.)
 - Resumable replication via stored checkpoints (`_local/<replication-id>`) in local SQLite
 - Direction-specific replication ids/checkpoints for pull and push
-- SQLite schema and store naming aligned with PouchDB websql-core concepts (`metadata-store`, `document-store`, `by-sequence`, `local-store`, `attach-store`, `attach-seq-store`)
+- SQLite schema and store naming aligned with PouchDB websql-core concepts (`metadata-store`, `document-store`, `by-sequence`, `local-store`, `attach-store`, `attach-seq-store`), plus `local-changes` for pending local revisions
 - CMake build, CTest-based basic tests, and `ask.sh`/`ask.d` task runner
 
 ## API Overview
@@ -52,6 +55,8 @@ Detailed reference: [`docs/api.md`](docs/api.md)
 - `couchdb_sync_config` — server/database/sqlite path and optional credentials
 - `couchdb_sync_result` — result of a pull or push run (`docs_read`, `docs_written`, `last_seq`)
 - `couchdb_sync_bidi_result` — combined `{ push, pull }` result for bidirectional sync
+- `couchdb_sync_doc` — one locally stored revision (`id`, `rev`, `deleted`, full `json`)
+- `couchdb_sync_doc_list` / `couchdb_sync_all_docs_options` — list result and list options
 
 ### Core functions
 
@@ -61,9 +66,18 @@ int  couchdb_sync_pull(couchdb_sync *sync, couchdb_sync_result *result);
 int  couchdb_sync_push(couchdb_sync *sync, couchdb_sync_result *result);
 int  couchdb_sync_sync(couchdb_sync *sync, couchdb_sync_bidi_result *result);
 void couchdb_sync_close(couchdb_sync *sync);
+
+int  couchdb_sync_get(couchdb_sync *sync, const char *id, couchdb_sync_doc **out);
+int  couchdb_sync_put(couchdb_sync *sync, const char *id, const char *json, couchdb_sync_doc **out);
+int  couchdb_sync_delete(couchdb_sync *sync, const char *id, couchdb_sync_doc **out);
+int  couchdb_sync_all_docs(couchdb_sync *sync, const couchdb_sync_all_docs_options *options, couchdb_sync_doc_list *out);
+long couchdb_sync_pending_count(couchdb_sync *sync);
+void couchdb_sync_doc_free(couchdb_sync_doc *doc);
+void couchdb_sync_doc_list_free(couchdb_sync_doc_list *list);
 ```
 
-Return convention: `0` on success, non-zero on failure.
+Return convention: `0` on success, non-zero on failure. `couchdb_sync_get()`
+and `couchdb_sync_delete()` return `1` when the document is missing.
 
 ## Build and Test
 
@@ -104,6 +118,15 @@ Tasks:
 - `2` BUILD — Compile only (`cmake --build build`)
 - `3` TEST — Run tests (`ctest --test-dir build --output-on-failure`)
 - `4` BUILD — Configure + build shared (`-DBUILD_SHARED_LIBS=ON`)
+- `5` SETUP — Create `couchdb.conf` from `couchdb.conf.example`
+
+Each example and test folder is self-contained and ships its own `CMakeLists.txt`, `ask.sh` and `ask.d/`:
+
+```sh
+cd examples/pull_once && ./ask.sh      # build / run / clean the pull example
+cd examples/simple_sync && ./ask.sh    # build / run (pull|push|sync) / clean
+cd tests/test_api && ./ask.sh          # build / test / clean
+```
 
 ### Build outputs (expected)
 
@@ -118,41 +141,67 @@ After a successful build in `build/`:
 
 1. Ensure CouchDB is reachable and the target database exists.
 2. Build the library and example.
-3. Run a pull into a local SQLite file.
+3. Edit `couchdb.conf` (create it from `couchdb.conf.example` if missing) or pass values on the command line.
+4. Run a pull into a local SQLite file.
 
-Minimal example (`examples/pull_once.c`):
-
-```c
-#include <stdio.h>
-#include "couchdb_sync.h"
-
-int main(void) {
-    couchdb_sync_config config = {0};
-    couchdb_sync *sync = NULL;
-    couchdb_sync_result result = {0};
-
-    config.server_url = "http://127.0.0.1:5984";
-    config.db_name = "example";
-    config.sqlite_path = "example.sqlite3";
-
-    if (couchdb_sync_open(&config, &sync) != 0) {
-        fprintf(stderr, "open failed\n");
-        return 1;
-    }
-
-    if (couchdb_sync_pull(sync, &result) != 0) {
-        fprintf(stderr, "pull failed\n");
-        couchdb_sync_close(sync);
-        return 1;
-    }
-
-    printf("docs_read=%ld docs_written=%ld\n", result.docs_read, result.docs_written);
-    couchdb_sync_close(sync);
-    return 0;
-}
+```sh
+cp couchdb.conf.example couchdb.conf
+./build/couchdb_sync_example
+./build/couchdb_sync_example http://192.168.43.2:5984 mydb mydb.sqlite3
+./build/couchdb_sync_example http://192.168.43.2:5984 mydb mydb.sqlite3 admin secret
 ```
 
+The shipped example is `examples/pull_once/pull_once.c`.
+
+## Configuration
+
+Both examples read a key/value config file, by default `couchdb.conf`. The file is looked up in the working directory and up to three parent directories; set `COUCHDB_SYNC_CONFIG` to use a different path.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `server_url` | `http://127.0.0.1:5984` | CouchDB base URL |
+| `db_name` | `example` | Remote database name |
+| `sqlite_path` | `example.sqlite3` | Local SQLite file |
+| `username` | *(empty)* | HTTP basic auth user; leave empty to disable auth |
+| `password` | *(empty)* | HTTP basic auth password |
+
+- Command-line arguments override the config file; config values override the built-in defaults.
+- `couchdb.conf` is gitignored because it may hold credentials; `couchdb.conf.example` is the committed template. `ask.sh` task `5` creates it if missing.
+- Credentials are only needed if the CouchDB server requires authentication.
+
 ## Usage Examples
+
+### Local documents (no server required)
+
+```c
+couchdb_sync_doc *doc = NULL;
+couchdb_sync_doc_list list = {0};
+couchdb_sync_all_docs_options options = {0};
+
+/* create (id NULL generates a UUID) */
+couchdb_sync_put(sync, NULL, "{\"type\":\"note\",\"title\":\"Hello\"}", &doc);
+couchdb_sync_doc_free(doc);
+
+/* update / delete */
+couchdb_sync_put(sync, "note-id", "{\"type\":\"note\",\"title\":\"Hello again\"}", NULL);
+couchdb_sync_delete(sync, "note-id", NULL);
+
+/* list current documents (tombstones hidden unless requested) */
+options.include_deleted = 0;
+options.skip = 0;
+options.limit = 100;
+if (couchdb_sync_all_docs(sync, &options, &list) == 0) {
+    /* list.count, list.docs[i].id, list.docs[i].json */
+    couchdb_sync_doc_list_free(&list);
+}
+
+/* local documents waiting for the next push */
+long pending = couchdb_sync_pending_count(sync);
+```
+
+The body is a JSON object without CouchDB metadata; the library adds `_id`,
+`_rev` and `_deleted` (and ignores those members if they are present). A
+successfully completed push clears the pending marker.
 
 ### Pull (remote CouchDB → local SQLite)
 
@@ -223,7 +272,8 @@ This library is intentionally **not** a PouchDB-style live replication loop. Syn
 2. Read local changes from `by-sequence` where `seq > since` (batched, ascending).
 3. Ask remote which revs are missing: `POST /{db}/_revs_diff`.
 4. Upload missing revisions: `POST /{db}/_bulk_docs` with `new_edits:false`.
-5. Write updated push checkpoint and continue until no local changes remain.
+5. On success, clear the pending markers for the processed local revisions.
+6. Write updated push checkpoint and continue until no local changes remain.
 
 ### Bidirectional sync
 
@@ -238,6 +288,7 @@ On open, the library initializes a schema modeled after PouchDB websql-core stor
 - `document-store` — document metadata/winning sequence tracking
 - `by-sequence` — per-revision rows (`seq`, `doc_id`, `rev`, `deleted`, `json`) and indexes
 - `local-store` — non-replicated local docs, including checkpoints (`_local/<replication-id>`)
+- `local-changes` — local revisions awaiting push (drives `couchdb_sync_pending_count()`)
 - `attach-store` — attachment storage (schema present; full replication handling is MVP/incomplete)
 - `attach-seq-store` — attachment/sequence linkage (schema present)
 
@@ -255,6 +306,7 @@ The storage layer is implemented in `src/store_sqlite.c`. Current behavior is an
 include/                Public API header(s)
 src/                    Library implementation
   couchdb_sync.c        Open/close + public API entry points
+  doc.c                 Local document CRUD, listing and pending count
   http_curl.c           HTTP client (libcurl)
   store_sqlite.c        SQLite schema and storage operations
   checkpointer.c        Checkpoint get/write helpers
@@ -264,10 +316,17 @@ src/                    Library implementation
   rev.c                 Revision parsing utilities
   util.c                Internal helpers
   internal.h            Internal types and declarations
-examples/               Usage examples
+examples/               One folder per example, each self-contained
+  common/               Shared config-file reader for the examples
+  pull_once/            pull_once.c + CMakeLists.txt + ask.sh/ask.d/
+  simple_sync/          simple_sync.c + CMakeLists.txt + ask.sh/ask.d/
 tests/                  CTest-based basic tests
-ask.sh, ask.d/          Task runner (configure/build/compile/test/shared)
+  test_api/             test_api.c + CMakeLists.txt + ask.sh/ask.d/
+ask.sh, ask.d/          Task runner (configure/build/compile/test/shared/config)
+couchdb.conf.example    Config template (server, database, sqlite path, auth)
+couchdb.conf            Local config (gitignored, may hold credentials)
 docs/                   Design and API documentation
+pages/public/           Static project page (index.html + logo)
 PLAN.md                 PouchDB-to-C/SQLite mapping and next steps
 ```
 
@@ -286,8 +345,10 @@ PLAN.md                 PouchDB-to-C/SQLite mapping and next steps
 - No detailed public error reporting (functions return success/failure only)
 - Minimal/purpose-built JSON parsing and generation (not a full JSON library integration)
 - Pull path uses `changes` with `include_docs=true`; does not yet implement full `revsDiff`/`bulkGet` (or `open_revs`) document fetch flow
-- Push uploads stored revision JSON from local changes; full local edit/rev-tree management APIs are not exposed
+- Local revisions use a generated UUID suffix rather than a content hash; full local rev-tree merge/conflict resolution is still not implemented
+- Push treats a successful `_bulk_docs` HTTP response as success; per-document errors in the response body are not inspected
 - Attachments: schema exists, but end-to-end attachment replication/handling is incomplete
+- Pull does not protect locally pending revisions; conflict/`updated_at` resolution is left to the application
 - No full PouchDB-style revision-tree merge, winning rev/conflict resolution, or compaction logic
 - No live/continuous replication, retry/backoff policies, selectors/filters/views replication options, or remote checkpoint coordination
 - Not thread-safe without external synchronization

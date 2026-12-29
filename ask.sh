@@ -16,7 +16,8 @@ group_rank() {
   case "$1" in
     BUILD) printf '1' ;;
     TEST) printf '2' ;;
-    MAINTENANCE) printf '3' ;;
+    SETUP) printf '3' ;;
+    MAINTENANCE) printf '4' ;;
     *) printf '4' ;;
   esac
 }
@@ -48,7 +49,7 @@ show_menu() {
   printf "%s\n" '  └─────┴──────────────────────────────────────────────┘'
 }
 
-printf "\n  couchdb_sync_c — Task Runner\n\n"
+printf "\n  %s — Task Runner\n\n" "${ROOT##*/}"
 
 while true; do
   show_menu

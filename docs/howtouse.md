@@ -80,7 +80,8 @@ Project location in this workspace:
 
 Key paths:
 - Public header: `include/couchdb_sync.h`
-- Example: `examples/pull_once.c`
+- Example: `examples/pull_once/pull_once.c`
+- Config: `couchdb.conf` (create from `couchdb.conf.example`, task `5`; `$COUCHDB_SYNC_CONFIG` overrides the path)
 - Task runner: `ask.sh` and `ask.d/`
 - API docs: `docs/api.md`
 
@@ -111,6 +112,7 @@ Available tasks:
 - `2` **BUILD** — Compile only: `cmake --build build` (requires existing configured `build/`)
 - `3` **TEST** — Run tests: `ctest --test-dir build --output-on-failure`
 - `4` **BUILD** — Configure + build shared: `cmake -S . -B build -DBUILD_TESTING=ON -DBUILD_SHARED_LIBS=ON && cmake --build build`
+- `5` **SETUP** — Create `couchdb.conf` from `couchdb.conf.example`
 - `0` — Exit
 
 Typical first build:
@@ -160,7 +162,7 @@ ctest --test-dir build --output-on-failure
 
 Or use `ask.sh` task `3`.
 
-This runs a basic API sanity test (`tests/test_api.c`). It does **not** require a running CouchDB server.
+This runs a basic API sanity test (`tests/test_api/test_api.c`). It does **not** require a running CouchDB server.
 
 ---
 
@@ -214,7 +216,36 @@ int couchdb_sync_sync(couchdb_sync *sync, couchdb_sync_bidi_result *result);
 
 Return value: `0` on success, non-zero on failure. `result` may be `NULL`.
 
-### 5.4 Results
+### 5.4 Local document CRUD
+
+Documents can be created and edited without a server:
+
+```c
+couchdb_sync_doc *doc = NULL;
+couchdb_sync_doc_list list = {0};
+couchdb_sync_all_docs_options options = {0};
+
+couchdb_sync_put(sync, NULL, "{\"type\":\"note\",\"title\":\"Hello\"}", &doc);
+couchdb_sync_doc_free(doc);
+
+couchdb_sync_put(sync, "note-id", "{\"type\":\"note\",\"title\":\"Hello again\"}", NULL);
+couchdb_sync_delete(sync, "note-id", NULL);
+
+if (couchdb_sync_all_docs(sync, &options, &list) == 0) {
+    couchdb_sync_doc_list_free(&list);
+}
+
+long pending = couchdb_sync_pending_count(sync);
+```
+
+- The JSON body is an object without CouchDB metadata; the library manages
+  `_id`, `_rev` and `_deleted`.
+- `couchdb_sync_get()` and `couchdb_sync_delete()` return `1` when the document
+  is missing.
+- `couchdb_sync_pending_count()` reports distinct documents awaiting the next
+  push; a successful push clears them.
+
+### 5.5 Results
 
 ```c
 couchdb_sync_result res = {0};
@@ -250,7 +281,7 @@ Use pull to download/sync documents from CouchDB into a local SQLite database.
 
 ### Step 1: Create a source file
 
-Create `pull_example.c` (or use `examples/pull_once.c` as a base):
+Create `pull_example.c` (or use `examples/pull_once/pull_once.c` as a base):
 
 ```c
 #include <stdio.h>
@@ -342,10 +373,10 @@ Current MVP push reads local change rows from the `by-sequence` table (ordered b
 
 This means push is driven by locally stored sequence records. In a typical workflow:
 - pull remote data first (populates local store), then
-- make/store local changes in a way that creates new `by-sequence` entries (advanced usage), then
+- create or edit documents with `couchdb_sync_put()` / `couchdb_sync_delete()`, then
 - push those changes back.
 
-> The library does not yet expose a high-level "create/update/delete document" API. Local write workflows currently depend on how documents/revisions are stored in SQLite.
+> Local document writes are available through `couchdb_sync_put()`, `couchdb_sync_delete()`, `couchdb_sync_get()` and `couchdb_sync_all_docs()`; see section 5.4.
 
 ### Step 2: Create a push program
 

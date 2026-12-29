@@ -18,7 +18,7 @@ You will also learn how to compile, run, and inspect the results.
 A small CLI program with this interface:
 
 ```text
-simple_sync <pull|push|sync> <server_url> <db_name> <sqlite_path> [username] [password]
+simple_sync <pull|push|sync> [server_url] [db_name] [sqlite_path] [username] [password]
 ```
 
 Examples:
@@ -29,7 +29,7 @@ Examples:
 ./build/simple_sync sync http://127.0.0.1:5984 mydb ./local.sqlite3
 ```
 
-The source for this example is included in the repository as `examples/simple_sync.c`.
+The source for this example is included in the repository as `examples/simple_sync/simple_sync.c`. It also reads `couchdb.conf` (see the project's `## Configuration` section) when the optional arguments are omitted; the tutorial code below passes everything as arguments.
 
 ---
 
@@ -98,8 +98,8 @@ cmake --build build
 
 After a successful build, `build/` should contain:
 - `libcouchdb_sync_c.a` (default static library) or `libcouchdb_sync_c.so` (if built shared)
-- `couchdb_sync_example` (from `examples/pull_once.c`)
-- `simple_sync` (from `examples/simple_sync.c`, added for this tutorial)
+- `couchdb_sync_example` (from `examples/pull_once/pull_once.c`)
+- `simple_sync` (from `examples/simple_sync/simple_sync.c`, added for this tutorial)
 - `tests/test_api` (test binary)
 
 > If you change build configuration later (e.g. static/shared), re-run configure+build (task `1` or `4`).
@@ -179,7 +179,40 @@ if (couchdb_sync_open(&config, &sync) != 0) {
 couchdb_sync_close(sync);
 ```
 
-### 4.4 Read results
+### 4.4 Local documents
+
+Create and edit documents without touching the server:
+
+```c
+couchdb_sync_doc *doc = NULL;
+
+if (couchdb_sync_put(sync, NULL, "{\"type\":\"note\",\"title\":\"Hello\"}", &doc) == 0) {
+    /* doc->id, doc->rev, doc->json */
+    couchdb_sync_doc_free(doc);
+}
+
+couchdb_sync_put(sync, "note-id", "{\"type\":\"note\",\"title\":\"Updated\"}", NULL);
+couchdb_sync_delete(sync, "note-id", NULL);
+```
+
+List documents and check pending edits:
+
+```c
+couchdb_sync_doc_list list = {0};
+couchdb_sync_all_docs_options options = {0};
+
+if (couchdb_sync_all_docs(sync, &options, &list) == 0) {
+    /* list.count, list.docs[i] */
+    couchdb_sync_doc_list_free(&list);
+}
+
+long pending = couchdb_sync_pending_count(sync);
+```
+
+The body is a JSON object without `_id`, `_rev` or `_deleted`; the library adds
+those fields. A successful push clears the pending markers.
+
+### 4.5 Read results
 
 For pull or push:
 
@@ -209,9 +242,9 @@ For full details, see [`docs/api.md`](api.md).
 
 ## Step 5: Create the example app source code
 
-The complete app is already provided at `examples/simple_sync.c`. To learn the structure, review it (or recreate it yourself).
+The complete app is already provided at `examples/simple_sync/simple_sync.c`. To learn the structure, review it (or recreate it yourself).
 
-### 5.1 Full source (`examples/simple_sync.c`)
+### 5.1 Full source (`examples/simple_sync/simple_sync.c`)
 
 ```c
 #include <stdio.h>
@@ -319,7 +352,7 @@ You have two common ways to build this app.
 
 ### Option A: Build as part of the project CMake build (easiest)
 
-`CMakeLists.txt` in this project already includes a target for `examples/simple_sync.c`. If you ran the build in Step 2, the binary should already exist at:
+`CMakeLists.txt` in this project already includes a target for `examples/simple_sync/simple_sync.c`. If you ran the build in Step 2, the binary should already exist at:
 
 ```text
 build/simple_sync
@@ -339,7 +372,7 @@ Or use `ask.sh` task `1` (configure+build) / `2` (compile only).
 From the project root (after the library is built):
 
 ```sh
-cc -Iinclude examples/simple_sync.c \
+cc -Iinclude examples/simple_sync/simple_sync.c \
   -Lbuild -lcouchdb_sync_c -lcurl -lsqlite3 \
   -o simple_sync
 ```
@@ -443,7 +476,7 @@ If there are no new local changes to push, output will often be:
 push: docs_read=0 docs_written=0 last_seq=...
 ```
 
-> Current MVP note: the library does not provide a high-level document write API. Push is meaningful when your local store contains new revision records/changes to replicate. A simple pull-only mirror workflow will usually have nothing additional to push.
+> Local edits are made with `couchdb_sync_put()` / `couchdb_sync_delete()` and listed with `couchdb_sync_all_docs()` (see section 4.4). Push is meaningful when the local store contains new revision records/changes to replicate. A simple pull-only mirror workflow will usually have nothing additional to push.
 
 ---
 
@@ -492,7 +525,7 @@ You can copy the example app source to another location and compile it against t
 ### 12.1 Copy the source
 
 ```sh
-cp /home/veto/webs/github/couchdb_sync_c/examples/simple_sync.c ./simple_sync.c
+cp /home/veto/webs/github/couchdb_sync_c/examples/simple_sync/simple_sync.c ./simple_sync.c
 ```
 
 ### 12.2 Compile with explicit include/library paths
